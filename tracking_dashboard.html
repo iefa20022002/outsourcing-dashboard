@@ -1,0 +1,266 @@
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>外包追蹤看板</title>
+    <script src="papaparse.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 20px; background-color: #f4f4f4; color: #333; }
+        .dashboard-container { max-width: 1200px; margin: auto; }
+        h1, h2 { color: #0056b3; }
+        table { width: 100%; border-collapse: collapse; margin-bottom: 20px; background: white; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; }
+        th { background-color: #007bff; color: white; }
+        tr:nth-child(even) { background-color: #f9f9f9; }
+        .alert-row { background-color: #ffcccc !important; color: #d9534f; } /* 逾期項目紅色高亮 */
+        .section { margin-bottom: 30px; }
+    </style>
+</head>
+<body>
+
+    <div class="dashboard-container">
+        <h1>外包追蹤看板</h1>
+        <p>資料更新時間: <span id="last-updated"></span></p>
+
+        <!-- 區塊一：本週五天交付項目總數 -->
+        <div class="section">
+            <h2>本週交付項目總數</h2>
+            <table>
+                <thead>
+                    <tr id="weekly-dates">
+                        <th>日期</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr id="weekly-counts">
+                        <td>預計交付數</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- 區塊二：今日預計到貨項目 -->
+        <div class="section">
+            <h2 id="today-title">今日預計到貨項目</h2>
+            <table id="today-items">
+                <thead>
+                    <tr>
+                        <th>工單號碼</th>
+                        <th>產品名稱</th>
+                        <th>數量</th>
+                        <th>接單廠商</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- JS will populate this -->
+                </tbody>
+            </table>
+        </div>
+
+        <!-- 區塊三：昨日到貨項目 及 逾期項目 -->
+        <div class="section">
+            <h2 id="yesterday-title">昨日到貨項目</h2>
+            <table id="yesterday-items">
+                <thead>
+                    <tr>
+                        <th>工單號碼</th>
+                        <th>產品名稱</th>
+                        <th>數量</th>
+                        <th>接單廠商</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- JS will populate this -->
+                </tbody>
+            </table>
+        </div>
+
+        <div class="section">
+            <h2>逾期未交項目 (超過交期3天)</h2>
+            <table id="overdue-items">
+                <thead>
+                    <tr>
+                        <th>工單號碼</th>
+                        <th>產品名稱</th>
+                        <th>數量</th>
+                        <th>接單廠商</th>
+                        <th>外包交期日期</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- JS will populate this -->
+                </tbody>
+            </table>
+        </div>
+
+    </div>
+
+    <script>
+        // 設定您的 CSV 檔案連結。這個檔案需要公開存取。
+        const CSV_URL = '外包資料查詢1028.CSV'; 
+        // 範例 CSV 結構：工單號碼,產品名稱,數量,接單廠商,外包交期日期,已交貨
+        // 範例 CSV 內容：
+        // W123,螺絲A,1000,廠商甲,2025/11/27,,
+        // W124,外殼B,500,廠商乙,2025/11/26,V
+
+        // --- JavaScript 邏輯處理 ---
+
+        document.getElementById('last-updated').textContent = new Date().toLocaleString();
+
+        function parseCSV() {
+            Papa.parse(CSV_URL, {
+                download: true,
+                header: true, // 假設第一行是標題
+                complete: function(results) {
+                    const data = results.data;
+                    processData(data);
+                },
+                error: function(error) {
+                    console.error('Error parsing CSV:', error);
+                    alert('無法載入 CSV 檔案，請檢查連結或網路設定。');
+                }
+            });
+        }
+
+        function processData(data) {
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const yesterday = new Date(today);
+            yesterday.setDate(yesterday.getDate() - 1);
+
+            const todayItems = [];
+            const yesterdayItems = [];
+            const overdueItems = [];
+            const weeklyCounts = {};
+
+            // 初始化本週日期標頭
+            setupWeeklyHeaders(today, weeklyCounts);
+
+            data.forEach(item => {
+                // 確保日期格式正確且資料存在
+                if (!item['外包交期日期'] || item['工單號碼'] === "") return;
+                
+                const dueDate = new Date(item['外包交期日期']);
+                dueDate.setHours(0, 0, 0, 0);
+                const isCompleted = item['已交貨'] === 'V';
+
+                // 1. 今日預計到貨 (未完成)
+                if (!isCompleted && dueDate.getTime() === today.getTime()) {
+                    todayItems.push(item);
+                }
+
+                // 2. 昨日到貨 (已完成, 假設交貨日期就是預計交期日期，實際應用中建議增加「實際完成日」欄位)
+                // 如果需要精確追蹤實際交貨日，CSV需要增加欄位。目前先假設交貨日在交期日附近。
+                if (isCompleted && dueDate.getTime() === yesterday.getTime()) {
+                     yesterdayItems.push(item);
+                }
+
+                // 3. 逾期未交 (超過三天未完成)
+                if (!isCompleted) {
+                    const diffTime = today.getTime() - dueDate.getTime();
+                    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
+                    if (diffDays > 3) {
+                        overdueItems.push(item);
+                    }
+                }
+                
+                // 4. 計算本週總數 (只計算未來7天內的未完成項目)
+                const tomorrow = new Date(today);
+                tomorrow.setDate(tomorrow.getDate() + 1);
+                const fiveDaysLater = new Date(today);
+                fiveDaysLater.setDate(fiveDaysLater.getDate() + 5);
+
+                if (!isCompleted && dueDate >= today && dueDate <= fiveDaysLater) {
+                    const dateKey = dueDate.toISOString().split('T')[0];
+                    if (weeklyCounts[dateKey] !== undefined) {
+                        weeklyCounts[dateKey]++;
+                    }
+                }
+            });
+
+            // 渲染到 HTML 頁面
+            renderTable('today-items', todayItems);
+            renderTable('yesterday-items', yesterdayItems);
+            renderTable('overdue-items', overdueItems, true); // 逾期項目高亮
+            renderWeeklyCounts(weeklyCounts);
+            
+            document.getElementById('today-title').textContent = `今日預計到貨項目 (${today.toLocaleDateString()})`;
+            document.getElementById('yesterday-title').textContent = `昨日到貨項目 (${yesterday.toLocaleDateString()})`;
+        }
+
+        function setupWeeklyHeaders(today, weeklyCounts) {
+            const weeklyDatesRow = document.getElementById('weekly-dates');
+            for (let i = 0; i < 5; i++) {
+                const date = new Date(today);
+                date.setDate(today.getDate() + i);
+                const dateKey = date.toISOString().split('T')[0];
+                weeklyCounts[dateKey] = 0; // Initialize count for this day
+
+                const th = document.createElement('th');
+                th.textContent = date.toLocaleDateString() + ' (' + ['日', '一', '二', '三', '四', '五', '六'][date.getDay()] + ')';
+                weeklyDatesRow.appendChild(th);
+            }
+        }
+
+        function renderWeeklyCounts(counts) {
+            const weeklyCountsRow = document.getElementById('weekly-counts');
+            // Clear previous counts if any (except the first cell "預計交付數")
+            while (weeklyCountsRow.children.length > 1) {
+                weeklyCountsRow.removeChild(weeklyCountsRow.lastChild);
+            }
+
+            // Render new counts based on initialized weeklyCounts keys
+            Object.keys(counts).forEach(dateKey => {
+                const td = document.createElement('td');
+                td.textContent = counts[dateKey];
+                weeklyCountsRow.appendChild(td);
+            });
+        }
+
+
+        function renderTable(tableId, items, isAlert = false) {
+            const tbody = document.querySelector(`#${tableId} tbody`);
+            tbody.innerHTML = ''; // 清空現有內容
+
+            if (items.length === 0) {
+                const tr = document.createElement('tr');
+                const td = document.createElement('td');
+                td.setAttribute('colspan', '5');
+                td.textContent = '無資料';
+                tr.appendChild(td);
+                tbody.appendChild(tr);
+                return;
+            }
+
+            items.forEach(item => {
+                const tr = document.createElement('tr');
+                if (isAlert) {
+                    tr.classList.add('alert-row');
+                }
+                // 根據表格ID確定需要顯示哪些欄位
+                if (tableId === 'overdue-items') {
+                    tr.innerHTML = `
+                        <td>${item['工單號碼']}</td>
+                        <td>${item['產品名稱']}</td>
+                        <td>${item['數量']}</td>
+                        <td>${item['接單廠商']}</td>
+                        <td>${item['外包交期日期']}</td>
+                    `;
+                } else {
+                     tr.innerHTML = `
+                        <td>${item['工單號碼']}</td>
+                        <td>${item['產品名稱']}</td>
+                        <td>${item['數量']}</td>
+                        <td>${item['接單廠商']}</td>
+                    `;
+                }
+                tbody.appendChild(tr);
+            });
+        }
+
+        // 頁面載入時執行
+        parseCSV();
+
+    </script>
+</body>
+</html>
